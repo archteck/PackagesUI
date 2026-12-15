@@ -1,0 +1,20 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path=".editorconfig" />
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+    <File Path="nuget.config" />
+    <File Path="README.md" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/PackagesUI/PackagesUI.csproj" />
+    <Project Path="src/PackagesUIUpdater/PackagesUIUpdater.csproj" />
+  </Folder>
+  <Folder Name="/external/">
+    <Project Path="external/AppKit/src/ArchTeck.AppKit/ArchTeck.AppKit.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PackagesUI.Tests/PackagesUI.Tests.csproj" />
+  </Folder>
+</Solution>
