@@ -1,0 +1,56 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="PackagesUI.App"
+             xmlns:local="using:PackagesUI"
+             RequestedThemeVariant="Default">
+    <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
+
+    <Application.DataTemplates>
+        <local:ViewLocator/>
+    </Application.DataTemplates>
+
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="WarningBackgroundBrush" Color="#FFFFF8DB" />
+                    <SolidColorBrush x:Key="WarningBorderBrush" Color="#FFE0C200" />
+                    <SolidColorBrush x:Key="WarningForegroundBrush" Color="#FF6B5900" />
+                    <SolidColorBrush x:Key="InfoBackgroundBrush" Color="#FFE8F1FB" />
+                    <SolidColorBrush x:Key="InfoBorderBrush" Color="#FF4A8BD6" />
+                    <SolidColorBrush x:Key="StatusBarBackgroundBrush" Color="#FFF0F0F0" />
+                    <SolidColorBrush x:Key="SubtleForegroundBrush" Color="#FF5F6368" />
+                    <SolidColorBrush x:Key="DividerBrush" Color="#FFD0D0D0" />
+                    <SolidColorBrush x:Key="GoodBrush" Color="#FF1B7F3B" />
+                    <SolidColorBrush x:Key="BadBrush" Color="#FFC62828" />
+                    <SolidColorBrush x:Key="CodeBackgroundBrush" Color="#FFF5F5F5" />
+                    <SolidColorBrush x:Key="BadgeBadBrush" Color="#FFFDE2E1" />
+                    <SolidColorBrush x:Key="BadgeWarnBrush" Color="#FFFFF1C9" />
+                    <SolidColorBrush x:Key="BadgeInfoBrush" Color="#FFDCEBFB" />
+                    <SolidColorBrush x:Key="BadgeMutedBrush" Color="#FFECECEC" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="WarningBackgroundBrush" Color="#33E0C200" />
+                    <SolidColorBrush x:Key="WarningBorderBrush" Color="#FFB89F00" />
+                    <SolidColorBrush x:Key="WarningForegroundBrush" Color="#FFF3E08A" />
+                    <SolidColorBrush x:Key="InfoBackgroundBrush" Color="#2A4A8BD6" />
+                    <SolidColorBrush x:Key="InfoBorderBrush" Color="#FF6FA8EC" />
+                    <SolidColorBrush x:Key="StatusBarBackgroundBrush" Color="#FF252526" />
+                    <SolidColorBrush x:Key="SubtleForegroundBrush" Color="#FFA8ADB4" />
+                    <SolidColorBrush x:Key="DividerBrush" Color="#FF3C3C3C" />
+                    <SolidColorBrush x:Key="GoodBrush" Color="#FF5FD38A" />
+                    <SolidColorBrush x:Key="BadBrush" Color="#FFFF7B7B" />
+                    <SolidColorBrush x:Key="CodeBackgroundBrush" Color="#FF1E1E1E" />
+                    <SolidColorBrush x:Key="BadgeBadBrush" Color="#55C62828" />
+                    <SolidColorBrush x:Key="BadgeWarnBrush" Color="#55B89F00" />
+                    <SolidColorBrush x:Key="BadgeInfoBrush" Color="#554A8BD6" />
+                    <SolidColorBrush x:Key="BadgeMutedBrush" Color="#33FFFFFF" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+
+    <Application.Styles>
+        <FluentTheme />
+    </Application.Styles>
+</Application>

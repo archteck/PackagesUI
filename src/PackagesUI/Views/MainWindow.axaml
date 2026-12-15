@@ -1,0 +1,274 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PackagesUI.ViewModels"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d" d:DesignWidth="1400" d:DesignHeight="780"
+        x:Class="PackagesUI.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Icon="/Assets/packagesui.ico"
+        Width="1400"
+        Height="780"
+        MinWidth="1000"
+        MinHeight="560"
+        WindowStartupLocation="CenterScreen"
+        Title="{x:Static vm:MainWindowViewModel.WindowTitle}">
+    <Design.DataContext>
+        <vm:MainWindowViewModel />
+    </Design.DataContext>
+    <Window.KeyBindings>
+        <KeyBinding Gesture="F5" Command="{Binding ScanCommand}" />
+        <KeyBinding Gesture="Ctrl+F5" Command="{Binding RefreshCommand}" />
+    </Window.KeyBindings>
+    <Window.Styles>
+        <Style Selector="TextBlock.Hint">
+            <Setter Property="Foreground" Value="{DynamicResource SubtleForegroundBrush}" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="TextBlock.Header">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource SubtleForegroundBrush}" />
+        </Style>
+        <Style Selector="TextBlock.Mono, SelectableTextBlock.Mono">
+            <Setter Property="FontFamily" Value="Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="Border.Banner">
+            <Setter Property="Padding" Value="10,8" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Margin" Value="0,0,0,10" />
+        </Style>
+        <Style Selector="Border.Card">
+            <Setter Property="Padding" Value="10" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
+        </Style>
+        <Style Selector="Border.Badge">
+            <Setter Property="Padding" Value="6,1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Margin" Value="0,0,4,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.Badge TextBlock">
+            <Setter Property="FontSize" Value="11" />
+        </Style>
+        <Style Selector="Border.Badge.bad">
+            <Setter Property="Background" Value="{DynamicResource BadgeBadBrush}" />
+        </Style>
+        <Style Selector="Border.Badge.warn">
+            <Setter Property="Background" Value="{DynamicResource BadgeWarnBrush}" />
+        </Style>
+        <Style Selector="Border.Badge.info">
+            <Setter Property="Background" Value="{DynamicResource BadgeInfoBrush}" />
+        </Style>
+        <Style Selector="Border.Badge.muted">
+            <Setter Property="Background" Value="{DynamicResource BadgeMutedBrush}" />
+        </Style>
+        <Style Selector="ListBox.Rows > ListBoxItem">
+            <Setter Property="Padding" Value="8,5" />
+        </Style>
+        <Style Selector="Button.Small">
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </Window.Styles>
+
+    <DockPanel>
+        <Menu DockPanel.Dock="Top">
+            <MenuItem Header="_File">
+                <MenuItem Header="_Scan again" Command="{Binding ScanCommand}" InputGesture="F5" />
+                <MenuItem Header="_Refresh from nuget.org" Command="{Binding RefreshCommand}" InputGesture="Ctrl+F5" />
+                <MenuItem Header="_Open scanned folder" Click="OpenRoot_OnClick" IsEnabled="{Binding HasScan}" />
+                <Separator />
+                <MenuItem Header="E_xit" Click="Exit_OnClick" />
+            </MenuItem>
+            <MenuItem Header="_View">
+                <MenuItem Header="Include _prerelease versions" ToggleType="CheckBox" IsChecked="{Binding IncludePrerelease}" />
+            </MenuItem>
+            <MenuItem Header="_Help">
+                <MenuItem Header="_Check for updates" Command="{Binding CheckForAppUpdateCommand}" />
+                <MenuItem Header="Update and _relaunch" Command="{Binding DownloadAndRunUpdateCommand}" IsEnabled="{Binding CanDownloadAppUpdate}" />
+            </MenuItem>
+        </Menu>
+
+        <Border DockPanel.Dock="Bottom" Background="{DynamicResource StatusBarBackgroundBrush}"
+                BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="{Binding StatusMessage}" Margin="10,5" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="1" Classes="Hint" Margin="10,5" Text="{Binding LookupProgress}" />
+                <ProgressBar Grid.ColumnSpan="2" IsIndeterminate="True" IsVisible="{Binding IsBusy}"
+                             VerticalAlignment="Top" Height="2" MinHeight="2" />
+            </Grid>
+        </Border>
+
+        <Border DockPanel.Dock="Top" Classes="Banner" Margin="12,12,12,0" IsVisible="{Binding IsUpdateAvailable}"
+                Background="{DynamicResource InfoBackgroundBrush}" BorderBrush="{DynamicResource InfoBorderBrush}">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock VerticalAlignment="Center" Text="{Binding UpdateBannerText}" />
+                <Button Grid.Column="1" Command="{Binding DownloadAndRunUpdateCommand}"
+                        IsEnabled="{Binding CanDownloadAppUpdate}">Update and relaunch</Button>
+            </Grid>
+        </Border>
+
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto,Auto" Margin="12,12,12,0">
+            <TextBox Text="{Binding ProjectRoot}" PlaceholderText="Folder with your solution, or a folder of repositories" />
+            <Button Grid.Column="1" Margin="6,0,0,0" Click="BrowseRoot_OnClick" ToolTip.Tip="Pick a folder">...</Button>
+            <Button Grid.Column="2" Margin="6,0,0,0" Classes="accent" Command="{Binding ScanCommand}"
+                    ToolTip.Tip="Find the projects and their packages (F5)">Scan</Button>
+            <Button Grid.Column="3" Margin="6,0,0,0" Command="{Binding RefreshCommand}" IsEnabled="{Binding HasScan}"
+                    ToolTip.Tip="Scan again and ask nuget.org again (Ctrl+F5)">Refresh</Button>
+        </Grid>
+
+        <Grid ColumnDefinitions="220,6,*,6,400" Margin="12">
+            <!-- Left: projects -->
+            <DockPanel Grid.Column="0">
+                <TextBlock DockPanel.Dock="Top" Classes="Header" Margin="0,0,0,6" Text="PROJECTS" />
+                <ListBox Classes="Rows" ItemsSource="{Binding Projects}" SelectedItem="{Binding SelectedProject}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ProjectItemViewModel">
+                            <StackPanel Spacing="1" ToolTip.Tip="{Binding Tip}">
+                                <TextBlock FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Classes="Hint" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+
+            <GridSplitter Grid.Column="1" Width="6" Background="Transparent" ResizeDirection="Columns" />
+
+            <!-- Middle: packages -->
+            <DockPanel Grid.Column="2">
+                <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,6">
+                    <TextBox Text="{Binding PackageFilterText}" PlaceholderText="Filter packages" />
+                    <ComboBox Grid.Column="1" Margin="6,0,0,0" MinWidth="150" ItemsSource="{x:Static vm:MainWindowViewModel.FilterNames}"
+                              SelectedIndex="{Binding FilterIndex}" />
+                    <CheckBox Grid.Column="2" Margin="10,0,0,0" IsChecked="{Binding IncludePrerelease}">Prerelease</CheckBox>
+                </Grid>
+                <TextBlock DockPanel.Dock="Top" Classes="Hint" Margin="2,0,0,6" Text="{Binding Summary}" />
+
+                <Border DockPanel.Dock="Bottom" Classes="Card" Margin="0,8,0,0">
+                    <Grid ColumnDefinitions="Auto,Auto,*">
+                        <Button Command="{Binding UpdateAllCommand}" IsEnabled="{Binding HasScan}"
+                                ToolTip.Tip="Update every outdated package in the list above">Update outdated in list</Button>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="8,0,0,0" VerticalAlignment="Center">
+                            <TextBlock VerticalAlignment="Center" Text="up to" />
+                            <ComboBox MinWidth="140" ItemsSource="{x:Static vm:MainWindowViewModel.LevelNames}" SelectedIndex="{Binding BulkLevelIndex}" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Classes="Hint" Margin="10,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"
+                                   Text="Patch keeps major.minor; minor keeps the major version." />
+                    </Grid>
+                </Border>
+
+                <Grid DockPanel.Dock="Top" ColumnDefinitions="*,130,90,180,80" Margin="8,0,8,4">
+                    <TextBlock Classes="Header" Text="PACKAGE" />
+                    <TextBlock Grid.Column="1" Classes="Header" Text="IN USE" />
+                    <TextBlock Grid.Column="2" Classes="Header" Text="LATEST" />
+                    <TextBlock Grid.Column="3" Classes="Header" Text="STATUS" />
+                    <TextBlock Grid.Column="4" Classes="Header" Text="USED BY" />
+                </Grid>
+                <Panel>
+                    <ListBox Classes="Rows" ItemsSource="{Binding Packages}" SelectedItem="{Binding SelectedPackage}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:PackageRowViewModel">
+                                <Grid ColumnDefinitions="*,130,90,180,80">
+                                    <TextBlock FontWeight="SemiBold" Text="{Binding Id}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Classes="Mono" Text="{Binding VersionsText}" TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" ToolTip.Tip="{Binding VersionsText}" />
+                                    <TextBlock Grid.Column="2" Classes="Mono" Text="{Binding LatestText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    <ItemsControl Grid.Column="3" ItemsSource="{Binding Badges}" VerticalAlignment="Center">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:StatusBadge">
+                                                <Border Classes="Badge" Classes.bad="{Binding IsBad}" Classes.warn="{Binding IsWarn}"
+                                                        Classes.info="{Binding IsInfo}" Classes.muted="{Binding IsMuted}" ToolTip.Tip="{Binding Tip}">
+                                                    <TextBlock Text="{Binding Text}" />
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Grid.Column="4" Classes="Hint" Text="{Binding ProjectsText}" VerticalAlignment="Center" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock Classes="Hint" FontSize="14" Margin="16" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               IsVisible="{Binding !HasScan}"
+                               Text="Pick a folder with .NET projects and press Scan. PackagesUI reads the project files, Directory.Build.props and Directory.Packages.props, and checks each package on nuget.org." />
+                </Panel>
+            </DockPanel>
+
+            <GridSplitter Grid.Column="3" Width="6" Background="Transparent" ResizeDirection="Columns" />
+
+            <!-- Right: the selected package -->
+            <TextBlock Grid.Column="4" Classes="Hint" FontSize="14" Margin="16,0" TextWrapping="Wrap"
+                       VerticalAlignment="Center" HorizontalAlignment="Center" IsVisible="{Binding !HasPackage}"
+                       Text="Pick a package to see where its version is set and to change it." />
+
+            <DockPanel Grid.Column="4" Margin="4,0,0,0" IsVisible="{Binding HasPackage}">
+                <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,10">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{Binding DetailTitle}" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <Button Grid.Column="1" Classes="Small" Margin="6,0,0,0" Click="OpenNuGet_OnClick"
+                                ToolTip.Tip="Open the package's page on nuget.org">nuget.org</Button>
+                    </Grid>
+                    <TextBlock Classes="Hint" Text="{Binding DetailSubtitle}" TextWrapping="Wrap" />
+                </StackPanel>
+
+                <Border DockPanel.Dock="Top" Classes="Banner" IsVisible="{Binding DetailNote, Converter={x:Static ObjectConverters.IsNotNull}}"
+                        Background="{DynamicResource WarningBackgroundBrush}" BorderBrush="{DynamicResource WarningBorderBrush}">
+                    <TextBlock Text="{Binding DetailNote}" TextWrapping="Wrap" Foreground="{DynamicResource WarningForegroundBrush}" />
+                </Border>
+
+                <Border DockPanel.Dock="Bottom" Classes="Card" Margin="0,8,0,0">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnDefinitions="Auto,*,Auto">
+                            <TextBlock VerticalAlignment="Center" Text="Version" />
+                            <ComboBox Grid.Column="1" Margin="8,0,0,0" HorizontalAlignment="Stretch" ItemsSource="{Binding TargetVersions}"
+                                      SelectedItem="{Binding SelectedTarget}" PlaceholderText="Pick a version" />
+                            <Button Grid.Column="2" Classes="Small" Margin="6,0,0,0" Command="{Binding UseLatestCommand}">Latest</Button>
+                        </Grid>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Classes="Hint" VerticalAlignment="Center" TextWrapping="Wrap" Text="Writes the version into the ticked places only." />
+                            <Button Grid.Column="1" Classes="accent" Command="{Binding UpdateSelectedCommand}" IsEnabled="{Binding CanUpdateSelected}">Update</Button>
+                        </Grid>
+                        <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Command="{Binding AlignCommand}"
+                                IsVisible="{Binding CanAlign}" Content="{Binding AlignText}" />
+                    </StackPanel>
+                </Border>
+
+                <TextBlock DockPanel.Dock="Top" Classes="Header" Margin="0,0,0,6" Text="WHERE THE VERSION IS SET" />
+                <ScrollViewer>
+                    <ItemsControl ItemsSource="{Binding Slots}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:SlotViewModel">
+                                <Border Classes="Card" Margin="0,0,0,6">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto">
+                                        <CheckBox Grid.RowSpan="2" VerticalAlignment="Top" IsChecked="{Binding IsSelected}" IsEnabled="{Binding IsEditable}"
+                                                  ToolTip.Tip="Change this one" />
+                                        <TextBlock Grid.Column="1" Classes="Mono" FontWeight="SemiBold" Text="{Binding VersionText}" VerticalAlignment="Center" />
+                                        <Button Grid.Column="2" Classes="Small" Click="OpenFile_OnClick" ToolTip.Tip="Open the file">Open file</Button>
+                                        <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Classes="Hint" Text="{Binding LocationText}" TextWrapping="Wrap" />
+                                        <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Spacing="2" Margin="0,4,0,0">
+                                            <TextBlock Classes="Hint" Text="{Binding UsedByText}" TextWrapping="Wrap" />
+                                            <SelectableTextBlock FontSize="12" Text="{Binding Notes}" TextWrapping="Wrap" IsVisible="{Binding HasNotes}"
+                                                                 Foreground="{DynamicResource WarningForegroundBrush}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</Window>
