@@ -63,7 +63,7 @@ public sealed partial class SlotViewModel : ViewModelBase
 
             if (!found.Listed)
             {
-                notes.Add("This version is unlisted on nuget.org.");
+                notes.Add("This version is unlisted on its feed.");
             }
         }
 

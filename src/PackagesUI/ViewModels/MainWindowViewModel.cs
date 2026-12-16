@@ -24,6 +24,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     private readonly IUpdateService _updates;
     private readonly SettingsStore _settingsStore;
     private readonly IPackageSource _source;
+    private readonly NuGetConfigReader _configs;
     private readonly List<PackageRowViewModel> _allRows = [];
     private AppSettings _settings = new();
     private string? _scannedRoot;
@@ -36,11 +37,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     {
     }
 
-    public MainWindowViewModel(IUpdateService updates, SettingsStore settingsStore, IPackageSource source)
+    public MainWindowViewModel(IUpdateService updates, SettingsStore settingsStore, IPackageSource source,
+        NuGetConfigReader? configs = null)
     {
         _updates = updates;
         _settingsStore = settingsStore;
         _source = source;
+        _configs = configs ?? new NuGetConfigReader();
     }
 
     public static string AppVersion =>
@@ -78,6 +81,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty] private ProjectItemViewModel? _selectedProject;
     [ObservableProperty] private string _summary = "Scan a folder to list the NuGet packages of its projects.";
     [ObservableProperty] private string _lookupProgress = string.Empty;
+    [ObservableProperty] private string _feedsText = string.Empty;
+    [ObservableProperty] private bool _canOpenNuGetOrg;
 
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasPackage))]
     private PackageRowViewModel? _selectedPackage;
@@ -161,10 +166,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         IsBusy = true;
         StatusMessage = $"Scanning {root}...";
         var generation = ++_generation;
+        _configs.ClearCache();
         ScanResult result;
+        List<PackageRowViewModel> rows;
         try
         {
-            result = await Task.Run(() => ProjectScanner.Scan(root));
+            (result, rows) = await Task.Run(() =>
+            {
+                var scan = ProjectScanner.Scan(root);
+                return (scan, BuildRows(scan, _configs));
+            });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -181,13 +192,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         _scannedRoot = root;
         OnPropertyChanged(nameof(HasScan));
         _allRows.Clear();
-        _allRows.AddRange(BuildRows(result));
+        _allRows.AddRange(rows);
         foreach (var row in _allRows)
         {
             // Keep what nuget.org said for packages already looked up (after an edit, a rescan needs no network).
             if (!lookUp && known.TryGetValue(row.Id, out var old))
             {
-                row.SetInfo(old.Info, old.Lookup, old.LookupError);
+                if (old.Feeds.Select(f => f.Key).SequenceEqual(row.Feeds.Select(f => f.Key)))
+                {
+                    row.SetInfo(old.Info, old.Lookup, old.LookupError);
+                }
             }
 
             row.Recompute(IncludePrerelease);
@@ -211,6 +225,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         StatusMessage = result.Projects.Count == 0
             ? $"No .csproj, .fsproj or .vbproj under {root}."
             : $"Found {result.Projects.Count} project(s) and {_allRows.Count} package(s).{problems}";
+        var feeds = _allRows.SelectMany(r => r.Feeds).DistinctBy(f => f.Key).ToList();
+        FeedsText = feeds.Count == 0
+            ? string.Empty
+            : "Feeds: " + string.Join(", ", feeds.Select(f => f.Credentials is null ? f.Name : f.Name + " (login)"));
         UpdateSummary();
 
         if (_allRows.Any(r => r.Lookup == LookupState.Pending))
@@ -221,16 +239,31 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         IsBusy = false;
     }
 
-    private static List<PackageRowViewModel> BuildRows(ScanResult result)
+    private static List<PackageRowViewModel> BuildRows(ScanResult result, NuGetConfigReader configs)
     {
         var usages = result.Projects.SelectMany(p => p.Packages).ToList();
         var ids = result.Slots.Select(s => s.PackageId).Concat(usages.Select(u => u.PackageId))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase);
-        return ids.Select(id => new PackageRowViewModel(id,
+        var rows = ids.Select(id => new PackageRowViewModel(id,
                 result.Slots.Where(s => string.Equals(s.PackageId, id, StringComparison.OrdinalIgnoreCase)).ToList(),
                 usages.Where(u => string.Equals(u.PackageId, id, StringComparison.OrdinalIgnoreCase)).ToList()))
             .ToList();
+
+        // Each project restores from the NuGet.Config files above its folder (and the user's), so a package is
+        // looked up on the feeds of the projects that use it.
+        foreach (var row in rows)
+        {
+            var folders = row.Usages.Count > 0
+                ? row.Usages.Select(u => Path.GetDirectoryName(u.Project.ProjectPath)!)
+                : row.Slots.Select(s => Path.GetDirectoryName(s.DeclaredIn)!);
+            row.Feeds = folders.Distinct(StringComparer.Ordinal)
+                .SelectMany(folder => configs.ForDirectory(folder).For(row.Id))
+                .DistinctBy(f => f.Key)
+                .ToList();
+        }
+
+        return rows;
     }
 
     private async Task LookUpAsync(int generation)
@@ -238,26 +271,23 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         var pending = _allRows.Where(r => r.Lookup == LookupState.Pending).ToList();
         var done = 0;
         var failed = 0;
-        LookupProgress = $"Checking nuget.org: 0 of {pending.Count}";
+        LookupProgress = $"Checking feeds: 0 of {pending.Count}";
         await Task.WhenAll(pending.Select(async row =>
         {
-            PackageInfo? info = null;
-            string? error = null;
-            try
-            {
-                info = await _source.GetPackageAsync(row.Id);
-            }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException)
-            {
-                error = ex.Message;
-            }
-
+            var lookup = await _source.GetPackageAsync(row.Id, row.Feeds);
             if (generation != _generation)
             {
                 return;
             }
 
-            row.SetInfo(info, error is not null ? LookupState.Failed : info is null ? LookupState.NotFound : LookupState.Found, error);
+            var info = lookup.Info;
+            var error = lookup.Errors.Count == 0 ? null : string.Join(Environment.NewLine, lookup.Errors);
+            row.SetInfo(info, info is not null ? LookupState.Found : error is not null ? LookupState.Failed : LookupState.NotFound, error);
+            if (info is not null)
+            {
+                error = null;
+            }
+
             row.Recompute(IncludePrerelease);
             done++;
             if (error is not null)
@@ -265,7 +295,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
                 failed++;
             }
 
-            LookupProgress = $"Checking nuget.org: {done} of {pending.Count}";
+            LookupProgress = $"Checking feeds: {done} of {pending.Count}";
             if (ReferenceEquals(row, SelectedPackage))
             {
                 ShowDetails(row);
@@ -277,12 +307,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             return;
         }
 
-        LookupProgress = failed == 0 ? string.Empty : $"{failed} package(s) couldn't be checked on nuget.org.";
+        LookupProgress = failed == 0 ? string.Empty : $"{failed} package(s) couldn't be checked.";
         RebuildList();
         UpdateSummary();
-        StatusMessage = failed == 0
-            ? $"Checked {pending.Count} package(s) on nuget.org."
-            : $"Checked {pending.Count - failed} of {pending.Count} package(s) on nuget.org; {failed} failed (offline?).";
+        var firstError = pending.Select(r => r.LookupError).OfType<string>().FirstOrDefault();
+        StatusMessage = firstError is null
+            ? $"Checked {pending.Count} package(s)."
+            : $"Checked {pending.Count - failed} of {pending.Count} package(s). {firstError.Split(Environment.NewLine)[0]}";
     }
 
     private void UpdateSummary()
@@ -386,12 +417,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     private void ShowDetails(PackageRowViewModel row)
     {
         DetailTitle = row.Id;
-        DetailSubtitle = $"In use: {row.VersionsText} · Latest: {row.LatestText} · {row.ProjectsText}";
+        var from = row.Info is { Sources.Count: > 0 } found ? $" · From {string.Join(", ", found.Sources)}" : string.Empty;
+        DetailSubtitle = $"In use: {row.VersionsText} · Latest: {row.LatestText} · {row.ProjectsText}{from}";
+        CanOpenNuGetOrg = row.FoundOnNuGetOrg;
         DetailNote = row.Lookup switch
         {
-            LookupState.Pending => "Checking nuget.org...",
-            LookupState.NotFound => "nuget.org has no package with this id. It may come from a private feed: PackagesUI only reads nuget.org.",
-            LookupState.Failed => $"Couldn't check nuget.org: {row.LookupError}",
+            LookupState.Pending => "Checking the feeds...",
+            LookupState.NotFound when row.Feeds.Count == 0 =>
+                "Package source mapping in NuGet.Config sends this package to no feed, so restore would fail too.",
+            LookupState.NotFound => $"No feed has this package. Feeds checked: {row.FeedsText}. A private feed is checked when it is in a NuGet.Config next to the projects or in your user NuGet.Config, with its login under packageSourceCredentials.",
+            LookupState.Failed => $"Couldn't check the feeds:{Environment.NewLine}{row.LookupError}",
+            _ when row.LookupError is not null => $"Some feeds failed:{Environment.NewLine}{row.LookupError}",
             _ => null,
         };
 

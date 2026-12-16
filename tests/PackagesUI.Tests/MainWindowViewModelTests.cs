@@ -56,9 +56,12 @@ public sealed class MainWindowViewModelTests : IDisposable
 
     public void Dispose() => _temp.Dispose();
 
+    // No real user NuGet.Config in tests: only the files written here, and no environment.
+    private NuGetConfigReader Configs() => new(Path.Combine(_temp.Root, "user-nuget.config"), _ => null);
+
     private async Task<MainWindowViewModel> ScannedAsync(bool confirm = true)
     {
-        var vm = new MainWindowViewModel(new NoUpdates(), new SettingsStore(Path.Combine(_temp.Root, "settings.json")), _source)
+        var vm = new MainWindowViewModel(new NoUpdates(), new SettingsStore(Path.Combine(_temp.Root, "settings.json")), _source, Configs())
         {
             Confirm = (_, _, _) => Task.FromResult(confirm),
         };
@@ -85,7 +88,7 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.True(Row(vm, "Old.Package").IsDeprecated);
         Assert.False(Row(vm, "Old.Package").IsOutdated);
         Assert.Contains(Row(vm, "Vuln.Package").Badges, b => b.Text == "Vulnerable · Critical");
-        Assert.Contains(Row(vm, "Private.Package").Badges, b => b.Text == "Not on nuget.org");
+        Assert.Contains(Row(vm, "Private.Package").Badges, b => b.Text == "Not on your feeds");
         Assert.Equal("5 packages · 1 vulnerable · 1 deprecated · 3 outdated · 1 with mixed versions", vm.Summary);
         Assert.Equal(["All projects", "Bookstore.Api", "PetClinic"], vm.Projects.Select(p => p.Title));
     }
@@ -194,13 +197,58 @@ public sealed class MainWindowViewModelTests : IDisposable
         vm.IncludePrerelease = true;
         vm.BulkLevelIndex = 2;
 
-        var again = new MainWindowViewModel(new NoUpdates(), new SettingsStore(Path.Combine(_temp.Root, "settings.json")), _source);
+        var again = new MainWindowViewModel(new NoUpdates(), new SettingsStore(Path.Combine(_temp.Root, "settings.json")), _source, Configs());
         await again.InitializeAsync();
 
         Assert.Equal(_repos, again.ProjectRoot);
         Assert.True(again.IncludePrerelease);
         Assert.Equal(2, again.BulkLevelIndex);
         Assert.NotEmpty(again.Packages);
+    }
+
+    [Fact]
+    public async Task LooksPackagesUpOnTheFeedsOfTheirProjects()
+    {
+        _temp.Write("repos/PetClinic/nuget.config", """
+            <configuration>
+              <packageSources>
+                <add key="Company" value="https://pkgs.company.test/feed/index.json" />
+              </packageSources>
+              <packageSourceMapping>
+                <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+                <packageSource key="Company"><package pattern="Private.*" /></packageSource>
+              </packageSourceMapping>
+            </configuration>
+            """);
+        _source.Add("Private.Package", "1.0.0", "1.1.0");
+        var vm = await ScannedAsync();
+
+        Assert.Equal(["Company"], _source.FeedsAsked["Private.Package"].Select(f => f.Name));
+        Assert.Equal(["nuget.org"], _source.FeedsAsked["Serilog"].Select(f => f.Name).Distinct());
+        Assert.Equal(["nuget.org"], _source.FeedsAsked["Polly"].Select(f => f.Name));
+        Assert.True(Row(vm, "Private.Package").IsOutdated);
+        Assert.Equal("Feeds: nuget.org, Company", vm.FeedsText);
+
+        vm.SelectedPackage = Row(vm, "Private.Package");
+        Assert.EndsWith("From Company", vm.DetailSubtitle, StringComparison.Ordinal);
+        Assert.False(vm.CanOpenNuGetOrg);
+    }
+
+    [Fact]
+    public async Task ShowsFeedErrors()
+    {
+        _temp.Write("repos/PetClinic/nuget.config", """
+            <configuration>
+              <packageSources><clear /><add key="Company" value="https://pkgs.company.test/feed/index.json" /></packageSources>
+            </configuration>
+            """);
+        _source.FailingFeeds["Company"] = "the feed refused the login (401).";
+        var vm = await ScannedAsync();
+
+        Assert.Contains(Row(vm, "Old.Package").Badges, b => b.Text == "Lookup failed");
+        vm.SelectedPackage = Row(vm, "Old.Package");
+        Assert.Contains("Company: the feed refused the login (401).", vm.DetailNote, StringComparison.Ordinal);
+        Assert.Contains("refused the login", vm.StatusMessage, StringComparison.Ordinal);
     }
 
     [Fact]
