@@ -46,6 +46,14 @@ For a feed that needs a login (Azure Artifacts, GitHub Packages, ...), put the u
 - On Windows the encrypted `Password` that `dotnet nuget add source --password` writes works too (it can only be read by the Windows user that saved it).
 - `NuGetPackageSourceCredentials_<feed name>` environment variables (`Username=me;Password=...`) work as they do for NuGet.
 
+### Azure Artifacts without a PAT
+
+If you use the [Azure Artifacts Credential Provider](https://github.com/microsoft/artifacts-credprovider) (what `dotnet restore` uses for Azure DevOps feeds when NuGet.Config has no PAT), PackagesUI uses it too. It finds the provider where NuGet does: `NUGET_PLUGIN_PATHS`, or `~/.nuget/plugins/netcore/CredentialProvider.Microsoft` (and `netfx` on Windows).
+
+- When an Azure DevOps feed (`pkgs.dev.azure.com`, `*.pkgs.visualstudio.com`) asks for a login, PackagesUI first asks the provider for its cached token without prompting. If that token is refused, it asks for a fresh one, just like `dotnet restore`.
+- If the provider has no token yet, a *Sign in* banner appears. It runs the provider interactively: on Windows a sign-in window opens, and elsewhere the device code to enter at microsoft.com/devicelogin appears in the banner. Running `dotnet restore --interactive` once in a terminal works as well.
+- The provider's own variables, such as `VSS_NUGET_EXTERNAL_FEED_ENDPOINTS`, work as usual.
+
 The token is used in memory only: it is sent over HTTPS to the feed's own host and to no other host, and it is never written to the app's settings or shown in messages. A feed that refuses the login shows *Lookup failed* with the reason, and the packages that come from other feeds are still checked.
 
 ![A package from a private feed](docs/images/private-feed.png)
@@ -53,7 +61,7 @@ The token is used in memory only: it is sent over HTTPS to the feed's own host a
 ## Limits
 
 - NuGet v3 feeds (a URL ending in `index.json`) and local folders. Old v2 feeds are not supported.
-- Credential providers (the Azure Artifacts Credential Provider, `dotnet nuget` plugins) aren't used: put a PAT in `NuGet.Config` instead.
+- Of the NuGet credential plugins, only the Azure Artifacts Credential Provider is used. For other feeds, put a PAT in `NuGet.Config`.
 - Vulnerability and deprecation data come from the feed: nuget.org has them, most private feeds don't.
 - `packages.config` projects and `dotnet tool` manifests are not read.
 - Items inside `Choose`/`When` or with a `Condition` are listed and marked as conditional.

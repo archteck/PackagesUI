@@ -33,7 +33,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
 
     // Design-time constructor for the XAML previewer.
     public MainWindowViewModel()
-        : this(new UpdateService(), new SettingsStore(), new NuGetClient())
+        : this(new UpdateService(), new SettingsStore(), new NuGetClient(credentialProvider: new AzureArtifactsCredentialProvider()))
     {
     }
 
@@ -83,6 +83,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty] private string _lookupProgress = string.Empty;
     [ObservableProperty] private string _feedsText = string.Empty;
     [ObservableProperty] private bool _canOpenNuGetOrg;
+
+    // Azure Artifacts sign-in
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(NeedsSignIn))]
+    private string _signInText = string.Empty;
+    [ObservableProperty] private string? _signInMessage;
+    [ObservableProperty] private bool _isSigningIn;
+    private readonly List<FeedSource> _signInFeeds = [];
+
+    public bool NeedsSignIn => SignInText.Length > 0;
 
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasPackage))]
     private PackageRowViewModel? _selectedPackage;
@@ -139,6 +148,58 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     [RelayCommand]
     private async Task ScanAsync() => await ScanCoreAsync(lookUp: true);
 
+    /// <summary>
+    /// Signs in to the Azure Artifacts feeds that asked for it, through the Azure Artifacts Credential Provider
+    /// (a browser window, or a device code shown here), then checks their packages again.
+    /// </summary>
+    [RelayCommand]
+    private async Task SignInAsync()
+    {
+        var feeds = _signInFeeds.ToList();
+        if (feeds.Count == 0 || IsSigningIn)
+        {
+            return;
+        }
+
+        IsSigningIn = true;
+        var failed = new List<string>();
+        try
+        {
+            foreach (var feed in feeds)
+            {
+                SignInMessage = $"Signing in to {feed.Name}... A browser window may open; otherwise follow the instructions that appear here.";
+                StatusMessage = $"Signing in to {feed.Name}...";
+                var context = SynchronizationContext.Current;
+                var ok = await _source.SignInAsync(feed, line =>
+                {
+                    if (context is null)
+                    {
+                        SignInMessage = line;
+                    }
+                    else
+                    {
+                        context.Post(_ => SignInMessage = line, null);
+                    }
+                });
+                if (!ok)
+                {
+                    failed.Add(feed.Name);
+                }
+            }
+        }
+        finally
+        {
+            IsSigningIn = false;
+            SignInMessage = null;
+        }
+
+        await ScanCoreAsync(lookUp: true);
+        if (failed.Count > 0)
+        {
+            StatusMessage = $"Sign-in to {string.Join(", ", failed)} didn't work. Try 'dotnet restore --interactive' in a terminal.";
+        }
+    }
+
     /// <summary>Scans again and asks nuget.org again (nothing cached).</summary>
     [RelayCommand]
     private async Task RefreshAsync()
@@ -167,6 +228,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         StatusMessage = $"Scanning {root}...";
         var generation = ++_generation;
         _configs.ClearCache();
+        _signInFeeds.Clear();
+        SignInText = string.Empty;
         ScanResult result;
         List<PackageRowViewModel> rows;
         try
@@ -280,6 +343,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase
                 return;
             }
 
+            lock (_signInFeeds)
+            {
+                foreach (var feed in lookup.NeedsSignIn.Where(f => _signInFeeds.All(x => x.Key != f.Key)))
+                {
+                    _signInFeeds.Add(feed);
+                }
+            }
+
             var info = lookup.Info;
             var error = lookup.Errors.Count == 0 ? null : string.Join(Environment.NewLine, lookup.Errors);
             row.SetInfo(info, info is not null ? LookupState.Found : error is not null ? LookupState.Failed : LookupState.NotFound, error);
@@ -308,6 +379,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         }
 
         LookupProgress = failed == 0 ? string.Empty : $"{failed} package(s) couldn't be checked.";
+        SignInText = _signInFeeds.Count == 0
+            ? string.Empty
+            : $"{string.Join(", ", _signInFeeds.Select(f => f.Name))} (Azure Artifacts) needs you to sign in before its packages can be checked.";
         RebuildList();
         UpdateSummary();
         var firstError = pending.Select(r => r.LookupError).OfType<string>().FirstOrDefault();
