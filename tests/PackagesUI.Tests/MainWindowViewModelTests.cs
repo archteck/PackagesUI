@@ -252,6 +252,33 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task OffersToSignInToAzureArtifacts()
+    {
+        _temp.Write("repos/PetClinic/nuget.config", """
+            <configuration>
+              <packageSources><add key="Company" value="https://pkgs.dev.azure.com/company/_packaging/main/nuget/v3/index.json" /></packageSources>
+              <packageSourceMapping>
+                <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+                <packageSource key="Company"><package pattern="Private.*" /></packageSource>
+              </packageSourceMapping>
+            </configuration>
+            """);
+        _source.Add("Private.Package", "1.0.0", "1.1.0");
+        _source.SignInFeeds.Add("Company");
+        _source.FailingFeeds["Company"] = "Azure Artifacts needs you to sign in (401).";
+        var vm = await ScannedAsync();
+
+        Assert.True(vm.NeedsSignIn);
+        Assert.StartsWith("Company (Azure Artifacts)", vm.SignInText, StringComparison.Ordinal);
+        Assert.Contains(Row(vm, "Private.Package").Badges, b => b.Text == "Lookup failed");
+
+        await vm.SignInCommand.ExecuteAsync(null);
+
+        Assert.False(vm.NeedsSignIn);
+        Assert.True(Row(vm, "Private.Package").IsOutdated);
+    }
+
+    [Fact]
     public void PlanGivesASharedPropertyTheLowestTarget()
     {
         var location = new VersionLocation("/x/Directory.Build.props", 10, "11.0.0", 3);

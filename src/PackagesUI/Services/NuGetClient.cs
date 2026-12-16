@@ -38,7 +38,11 @@ public sealed record PackageInfo(string Id, IReadOnlyList<PackageVersionInfo> Ve
 }
 
 /// <summary>What a lookup across feeds found: the package (null if no feed has it) and the feeds that failed.</summary>
-public sealed record PackageLookup(PackageInfo? Info, IReadOnlyList<string> Errors);
+public sealed record PackageLookup(PackageInfo? Info, IReadOnlyList<string> Errors)
+{
+    /// <summary>Feeds that answered "sign in first" and a credential provider can sign in to.</summary>
+    public IReadOnlyList<FeedSource> NeedsSignIn { get; init; } = [];
+}
 
 /// <summary>Where package information comes from (the configured feeds, or a fake in tests).</summary>
 public interface IPackageSource
@@ -48,10 +52,17 @@ public interface IPackageSource
 
     /// <summary>Forgets what was fetched, so the next call asks again.</summary>
     void ClearCache();
+
+    /// <summary>Signs in to the feed through its credential provider; true when it worked.</summary>
+    Task<bool> SignInAsync(FeedSource feed, Action<string> message, CancellationToken ct = default);
 }
 
 /// <summary>A feed answered with an error the user has to fix (login, unsupported feed type).</summary>
-public sealed class FeedException(string message, Exception? inner = null) : Exception(message, inner);
+public sealed class FeedException(string message, Exception? inner = null) : Exception(message, inner)
+{
+    /// <summary>The feed wants an interactive sign-in through the credential provider.</summary>
+    public bool NeedsSignIn { get; init; }
+}
 
 /// <summary>
 /// Reads NuGet v3 feeds (nuget.org, Azure Artifacts, GitHub Packages, ...) and local folder feeds: every
@@ -69,9 +80,15 @@ public sealed class NuGetClient : IPackageSource, IDisposable
     private readonly ConcurrentDictionary<string, Task<PackageInfo?>> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Lazy<Task<FeedEndpoints>>> _endpoints = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _gate = new(6);
+    private readonly IFeedCredentialProvider? _provider;
 
-    public NuGetClient(HttpMessageHandler? handler = null)
+    // Logins from the credential provider, per feed URL: in memory only, kept across Refresh.
+    private readonly ConcurrentDictionary<string, Lazy<Task<FeedCredentials?>>> _providerLogins = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, Lazy<Task<FeedCredentials?>>> _providerRetries = new(StringComparer.OrdinalIgnoreCase);
+
+    public NuGetClient(HttpMessageHandler? handler = null, IFeedCredentialProvider? credentialProvider = null)
     {
+        _provider = credentialProvider;
         _http = handler is null
             ? new HttpClient(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate })
             : new HttpClient(handler);
@@ -88,24 +105,53 @@ public sealed class NuGetClient : IPackageSource, IDisposable
         {
             try
             {
-                return (feed, Info: await GetFromFeedAsync(id, feed).WaitAsync(ct), Error: (string?)null);
+                return (feed, Info: await GetFromFeedAsync(id, feed).WaitAsync(ct), Error: (string?)null, SignIn: false);
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException
                                            or InvalidDataException or FeedException or UnauthorizedAccessException)
             {
-                return (feed, Info: (PackageInfo?)null, Error: $"{feed.Name}: {ex.Message}");
+                return (feed, Info: (PackageInfo?)null, Error: $"{feed.Name}: {ex.Message}", SignIn: ex is FeedException { NeedsSignIn: true });
             }
         }));
 
         var errors = results.Select(r => r.Error).OfType<string>().ToList();
         var found = results.Where(r => r.Info is not null).Select(r => (r.feed, r.Info!)).ToList();
-        return new PackageLookup(found.Count == 0 ? null : Merge(found), errors);
+        return new PackageLookup(found.Count == 0 ? null : Merge(found), errors)
+        {
+            NeedsSignIn = results.Where(r => r.SignIn).Select(r => r.feed).ToList(),
+        };
     }
 
     public void ClearCache()
     {
         _cache.Clear();
         _endpoints.Clear();
+        _providerRetries.Clear();
+    }
+
+    public async Task<bool> SignInAsync(FeedSource feed, Action<string> message, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(feed);
+        if (_provider is null || !Uri.TryCreate(feed.Url, UriKind.Absolute, out var url))
+        {
+            return false;
+        }
+
+        var login = await _provider.SignInAsync(url, message, ct);
+        if (login is null)
+        {
+            return false;
+        }
+
+        _providerLogins[feed.Url] = new Lazy<Task<FeedCredentials?>>(Task.FromResult<FeedCredentials?>(login));
+        _providerRetries.TryRemove(feed.Url, out _);
+        _endpoints.TryRemove(feed.Key, out _);
+        foreach (var key in _cache.Keys.Where(k => k.StartsWith(feed.Key + "|", StringComparison.OrdinalIgnoreCase)))
+        {
+            _cache.TryRemove(key, out _);
+        }
+
+        return true;
     }
 
     /// <summary>One package on one feed (null when the feed doesn't have it), cached for the session.</summary>
@@ -115,8 +161,9 @@ public sealed class NuGetClient : IPackageSource, IDisposable
         var task = _cache.GetOrAdd(key, _ => FetchAsync(id, feed));
         if (task.IsFaulted || task.IsCanceled)
         {
-            // Don't keep a failure: the next scan tries again.
+            // Don't keep a failure: ask again.
             _cache.TryRemove(new KeyValuePair<string, Task<PackageInfo?>>(key, task));
+            task = _cache.GetOrAdd(key, _ => FetchAsync(id, feed));
         }
 
         return task;
@@ -182,6 +229,15 @@ public sealed class NuGetClient : IPackageSource, IDisposable
     /// </summary>
     private Task<FeedEndpoints> GetEndpointsAsync(FeedSource feed) =>
         _endpoints.GetOrAdd(feed.Key, _ => new Lazy<Task<FeedEndpoints>>(() => ReadServiceIndexAsync(feed))).Value;
+
+    /// <summary>The credential provider handles this feed: no login in NuGet.Config and an Azure Artifacts URL.</summary>
+    private bool UsesProvider(FeedSource feed, out Uri url)
+    {
+        url = null!;
+        return feed.Credentials is null && _provider is { IsAvailable: true }
+                                        && Uri.TryCreate(feed.Url, UriKind.Absolute, out url!)
+                                        && AzureArtifactsCredentialProvider.IsAzureArtifacts(url);
+    }
 
     private async Task<FeedEndpoints> ReadServiceIndexAsync(FeedSource feed)
     {
@@ -345,34 +401,88 @@ public sealed class NuGetClient : IPackageSource, IDisposable
 
     private async Task<JsonDocument?> GetJsonAsync(Uri url, FeedSource feed)
     {
+        var credentials = feed.Credentials;
+        var fromProvider = false;
+        if (UsesProvider(feed, out var feedUrl) && _providerLogins.TryGetValue(feed.Url, out var known))
+        {
+            credentials = await known.Value;
+            fromProvider = credentials is not null;
+        }
+
+        var status = await SendAsync(url, feed, credentials);
+        if (status.Doc is not null || status.Code == HttpStatusCode.NotFound)
+        {
+            return status.Doc;
+        }
+
+        if (UsesProvider(feed, out feedUrl))
+        {
+            // Like dotnet restore: ask the credential provider for its cached token, then for a fresh one.
+            if (!fromProvider)
+            {
+                credentials = await _providerLogins.GetOrAdd(feed.Url,
+                    _ => new Lazy<Task<FeedCredentials?>>(() => _provider!.GetAsync(feedUrl, isRetry: false))).Value;
+                if (credentials is not null)
+                {
+                    status = await SendAsync(url, feed, credentials);
+                    if (status.Doc is not null || status.Code == HttpStatusCode.NotFound)
+                    {
+                        return status.Doc;
+                    }
+                }
+            }
+
+            credentials = await _providerRetries.GetOrAdd(feed.Url,
+                _ => new Lazy<Task<FeedCredentials?>>(() => _provider!.GetAsync(feedUrl, isRetry: true))).Value;
+            if (credentials is not null)
+            {
+                _providerLogins[feed.Url] = new Lazy<Task<FeedCredentials?>>(Task.FromResult<FeedCredentials?>(credentials));
+                status = await SendAsync(url, feed, credentials);
+                if (status.Doc is not null || status.Code == HttpStatusCode.NotFound)
+                {
+                    return status.Doc;
+                }
+            }
+
+            throw new FeedException(
+                $"Azure Artifacts needs you to sign in ({(int)status.Code}). Use 'Sign in' here, or run 'dotnet restore --interactive' once.")
+            {
+                NeedsSignIn = true,
+            };
+        }
+
+        var azure = Uri.TryCreate(feed.Url, UriKind.Absolute, out var u) && AzureArtifactsCredentialProvider.IsAzureArtifacts(u);
+        throw new FeedException(feed.Credentials is not null
+            ? $"the feed refused the login ({(int)status.Code}). Check the username and PAT in NuGet.Config (expired?)."
+            : azure
+                ? $"the feed needs a login ({(int)status.Code}). Install the Azure Artifacts Credential Provider (as dotnet restore uses), or add a PAT under packageSourceCredentials in NuGet.Config."
+                : $"the feed needs a login ({(int)status.Code}). Add a username and PAT for it under packageSourceCredentials in NuGet.Config.");
+    }
+
+    /// <summary>One GET. Returns the JSON, or the status when it was 401/403/404.</summary>
+    private async Task<(JsonDocument? Doc, HttpStatusCode Code)> SendAsync(Uri url, FeedSource feed, FeedCredentials? credentials)
+    {
         await _gate.WaitAsync();
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
             // The login goes only over HTTPS to the host the feed's URL names, never to other hosts its index points at.
-            if (feed.Credentials is { } credentials && Uri.TryCreate(feed.Url, UriKind.Absolute, out var feedUrl)
-                                                    && string.Equals(url.Host, feedUrl.Host, StringComparison.OrdinalIgnoreCase)
-                                                    && url.Scheme == Uri.UriSchemeHttps)
+            if (credentials is not null && Uri.TryCreate(feed.Url, UriKind.Absolute, out var feedUrl)
+                                        && string.Equals(url.Host, feedUrl.Host, StringComparison.OrdinalIgnoreCase)
+                                        && url.Scheme == Uri.UriSchemeHttps)
             {
                 request.Headers.Authorization = new AuthenticationHeaderValue("Basic", credentials.BasicValue);
             }
 
             using var response = await _http.SendAsync(request);
-            if (response.StatusCode == HttpStatusCode.NotFound)
+            if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
-                return null;
-            }
-
-            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-            {
-                throw new FeedException(feed.Credentials is null
-                    ? $"the feed needs a login ({(int)response.StatusCode}). Add a username and PAT for it under packageSourceCredentials in NuGet.Config."
-                    : $"the feed refused the login ({(int)response.StatusCode}). Check the username and PAT in NuGet.Config (expired?).");
+                return (null, response.StatusCode);
             }
 
             response.EnsureSuccessStatusCode();
             await using var stream = await response.Content.ReadAsStreamAsync();
-            return await JsonDocument.ParseAsync(stream);
+            return (await JsonDocument.ParseAsync(stream), response.StatusCode);
         }
         finally
         {

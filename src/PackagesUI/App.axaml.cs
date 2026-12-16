@@ -15,7 +15,7 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var viewModel = new MainWindowViewModel(new UpdateService(), new SettingsStore(), new NuGetClient());
+            var viewModel = new MainWindowViewModel(new UpdateService(), new SettingsStore(), new NuGetClient(credentialProvider: new AzureArtifactsCredentialProvider()));
             desktop.MainWindow = new MainWindow { DataContext = viewModel };
         }
 

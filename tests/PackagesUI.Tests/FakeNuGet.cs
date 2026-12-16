@@ -18,6 +18,11 @@ internal sealed class FakeHandler : HttpMessageHandler
     /// <summary>When set, every request gets this status.</summary>
     public HttpStatusCode? Status { get; set; }
 
+    /// <summary>When set, requests to RequiredHost without this Authorization header get a 401.</summary>
+    public string? RequiredAuthorization { get; set; }
+
+    public string RequiredHost { get; set; } = "pkgs.dev.azure.com";
+
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var url = request.RequestUri!.ToString();
@@ -25,6 +30,12 @@ internal sealed class FakeHandler : HttpMessageHandler
         {
             Requests.Add(url);
             Authorizations.Add((url, request.Headers.Authorization?.ToString()));
+        }
+
+        if (RequiredAuthorization is { } required && request.RequestUri.Host == RequiredHost
+                                                   && request.Headers.Authorization?.ToString() != required)
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
         }
 
         if (Status is { } status)
@@ -69,11 +80,54 @@ internal sealed class FakeSource : IPackageSource
         }
 
         var errors = feeds.Where(f => FailingFeeds.ContainsKey(f.Name)).Select(f => $"{f.Name}: {FailingFeeds[f.Name]}").ToList();
+        var signIn = feeds.Where(f => SignInFeeds.Contains(f.Name)).ToList();
         var info = errors.Count == feeds.Count && feeds.Count > 0 ? null : Packages.GetValueOrDefault(id);
-        return Task.FromResult(new PackageLookup(info is null ? null : info with { Sources = [feeds.Count > 0 ? feeds[0].Name : "nuget.org"] }, errors));
+        return Task.FromResult(new PackageLookup(info is null ? null : info with { Sources = [feeds.Count > 0 ? feeds[0].Name : "nuget.org"] }, errors)
+        {
+            NeedsSignIn = signIn,
+        });
     }
 
     public void ClearCache()
     {
+    }
+
+    /// <summary>Feeds that answer "sign in first" until SignInAsync is called for them.</summary>
+    public HashSet<string> SignInFeeds { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public Task<bool> SignInAsync(FeedSource feed, Action<string> message, CancellationToken ct = default)
+    {
+        message("To sign in, use a web browser to open the page https://microsoft.com/devicelogin and enter the code TEST123.");
+        SignInFeeds.Remove(feed.Name);
+        FailingFeeds.Remove(feed.Name);
+        return Task.FromResult(true);
+    }
+}
+
+/// <summary>A credential provider that hands out logins from a queue and records the calls.</summary>
+internal sealed class FakeCredentialProvider : IFeedCredentialProvider
+{
+    public bool IsAvailable { get; set; } = true;
+
+    public Queue<FeedCredentials?> Logins { get; } = new();
+
+    public FeedCredentials? SignInLogin { get; set; }
+
+    public List<string> Calls { get; } = [];
+
+    public Task<FeedCredentials?> GetAsync(Uri feed, bool isRetry, CancellationToken ct = default)
+    {
+        lock (Calls)
+        {
+            Calls.Add(isRetry ? "retry" : "get");
+            return Task.FromResult(Logins.Count > 0 ? Logins.Dequeue() : null);
+        }
+    }
+
+    public Task<FeedCredentials?> SignInAsync(Uri feed, Action<string> message, CancellationToken ct = default)
+    {
+        Calls.Add("signin");
+        message("device code ABC");
+        return Task.FromResult(SignInLogin);
     }
 }
