@@ -8,7 +8,7 @@ Desktop app (Avalonia, .NET 11) to see the NuGet packages of your .NET solutions
 
 - **Finds your projects**: scans a folder (a solution, or a folder of repositories) for `.csproj`, `.fsproj` and `.vbproj` files, skipping `bin`, `obj`, `node_modules` and hidden folders.
 - **Reads versions the way MSBuild does, from the files alone**: `PackageReference` items in the project and in `Directory.Build.props`/`.targets`, central package management (`Directory.Packages.props` with `PackageVersion`, `GlobalPackageReference` and `VersionOverride`), `PackageReference Update` items, and versions that come from a property such as `$(AvaloniaVersion)`. No restore or build needed.
-- **Checks nuget.org**: the latest version, known vulnerabilities (with severity and advisory links), deprecation (with the suggested replacement) and unlisted versions, from nuget.org's public API. No account, key or token.
+- **Checks your feeds**: the latest version, known vulnerabilities (with severity and advisory links), deprecation (with the suggested replacement) and unlisted versions. It uses the package sources of your `NuGet.Config` files, so private feeds work too (see below); with no config it uses nuget.org's public API, which needs no account or key.
 - **Shows what needs attention**: filter by *Outdated*, *Vulnerable*, *Deprecated* or *Mixed versions*, by project, or by name. *Prerelease* includes preview versions.
 - **Updates versions**: pick a package, see every place that sets its version (which file, which line, used by which projects), tick the ones to change, choose a version and *Update*. *Use X everywhere* aligns mixed versions. *Update outdated in list* updates every outdated package shown, up to patch, minor or major versions.
 
@@ -24,9 +24,37 @@ After an update, run a restore or build as usual to pick the new versions up.
 
 ![Updating every outdated package within minor versions](docs/images/bulk.png)
 
+## Private feeds
+
+PackagesUI reads the same `NuGet.Config` files as `dotnet restore`: your user config (`%AppData%\NuGet\NuGet.Config` on Windows, `~/.nuget/NuGet/NuGet.Config` on Linux and macOS) and every `nuget.config` from the drive root down to each project's folder. Each package is looked up on the feeds of the projects that use it, following `<clear />`, `disabledPackageSources` and `packageSourceMapping`.
+
+For a feed that needs a login (Azure Artifacts, GitHub Packages, ...), put the username and a personal access token under `packageSourceCredentials`, as `dotnet nuget add source` does:
+
+```xml
+<packageSources>
+  <add key="Company" value="https://pkgs.dev.azure.com/company/_packaging/feed/nuget/v3/index.json" />
+</packageSources>
+<packageSourceCredentials>
+  <Company>
+    <add key="Username" value="me" />
+    <add key="ClearTextPassword" value="%COMPANY_NUGET_PAT%" />
+  </Company>
+</packageSourceCredentials>
+```
+
+- `ClearTextPassword` can hold the token or, better, an `%ENVIRONMENT_VARIABLE%`.
+- On Windows the encrypted `Password` that `dotnet nuget add source --password` writes works too (it can only be read by the Windows user that saved it).
+- `NuGetPackageSourceCredentials_<feed name>` environment variables (`Username=me;Password=...`) work as they do for NuGet.
+
+The token is used in memory only: it is sent over HTTPS to the feed's own host and to no other host, and it is never written to the app's settings or shown in messages. A feed that refuses the login shows *Lookup failed* with the reason, and the packages that come from other feeds are still checked.
+
+![A package from a private feed](docs/images/private-feed.png)
+
 ## Limits
 
-- Only nuget.org is checked: packages from a private feed show as *Not on nuget.org*.
+- NuGet v3 feeds (a URL ending in `index.json`) and local folders. Old v2 feeds are not supported.
+- Credential providers (the Azure Artifacts Credential Provider, `dotnet nuget` plugins) aren't used: put a PAT in `NuGet.Config` instead.
+- Vulnerability and deprecation data come from the feed: nuget.org has them, most private feeds don't.
 - `packages.config` projects and `dotnet tool` manifests are not read.
 - Items inside `Choose`/`When` or with a `Condition` are listed and marked as conditional.
 

@@ -46,7 +46,15 @@ public sealed partial class PackageRowViewModel : ViewModelBase
 
     public LookupState Lookup { get; private set; } = LookupState.Pending;
 
+    /// <summary>Why the lookup failed, or which feeds failed when others answered.</summary>
     public string? LookupError { get; private set; }
+
+    /// <summary>The feeds this package is looked up on (from the NuGet.Config of the projects that use it).</summary>
+    public IReadOnlyList<FeedSource> Feeds { get; set; } = [];
+
+    public bool FoundOnNuGetOrg => Info is { } info && Feeds.Any(f => f.IsNuGetOrg && info.Sources.Contains(f.Name));
+
+    public string FeedsText => Feeds.Count == 0 ? "no feed (package source mapping)" : string.Join(", ", Feeds.Select(f => f.Name));
 
     [ObservableProperty] private string _versionsText = string.Empty;
     [ObservableProperty] private string _latestText = "…";
@@ -108,15 +116,18 @@ public sealed partial class PackageRowViewModel : ViewModelBase
                 break;
             case LookupState.NotFound:
                 LatestText = "—";
-                badges.Add(new StatusBadge("Not on nuget.org", "muted", "nuget.org has no package with this id (private feed?)."));
+                badges.Add(Feeds.Count == 0
+                    ? new StatusBadge("No feed", "muted", "Package source mapping sends this package to no feed.")
+                    : new StatusBadge("Not on your feeds", "muted", $"None of these feeds has it: {FeedsText}."));
                 break;
             case LookupState.Failed:
                 LatestText = "?";
-                badges.Add(new StatusBadge("Lookup failed", "muted", LookupError ?? "Couldn't reach nuget.org."));
+                badges.Add(new StatusBadge("Lookup failed", "bad", LookupError ?? "Couldn't reach the feeds."));
                 break;
             case LookupState.Found when Info is { } info:
                 Latest = VersionPicker.Newest(info, includePrerelease, versions.Any(v => v.IsPrerelease));
                 LatestText = Latest?.ToString() ?? "—";
+
                 var vulnerabilities = versions.SelectMany(v => info.Find(v)?.Vulnerabilities ?? []).ToList();
                 if (vulnerabilities.Count > 0)
                 {
@@ -143,7 +154,7 @@ public sealed partial class PackageRowViewModel : ViewModelBase
 
                 if (versions.Any(v => info.Find(v) is { Listed: false }))
                 {
-                    badges.Add(new StatusBadge("Unlisted", "muted", "A version in use was unlisted on nuget.org."));
+                    badges.Add(new StatusBadge("Unlisted", "muted", "A version in use was unlisted on its feed."));
                 }
 
                 break;
