@@ -1,5 +1,9 @@
 # PackagesUI
 
+> [!IMPORTANT]
+> **PackagesUI is now part of [DevToolsHub](https://github.com/archteck/DevToolsHub)**, as the *NuGet packages* tool, and this repository is archived.
+> The releases below still work, but new features and fixes only go to DevToolsHub. DevToolsHub reads your PackagesUI settings the first time you open the tool.
+
 Desktop app (Avalonia, .NET 11) to see the NuGet packages of your .NET solutions in one place and keep them up to date: which ones are outdated, vulnerable or deprecated, which ones have different versions in different projects, and where each version is set. Pick a version and it is written into the project files for you, without touching anything else in them.
 
 ![Packages of two repositories, with a vulnerable package selected](docs/images/main.png)
